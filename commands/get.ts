@@ -1,9 +1,9 @@
 import { command, positional, option, flag, optional, number, boolean } from "cmd-ts";
 import { format } from "date-fns";
 import * as gh from "@action/core";
-import { GhLogger, SimpleLogger } from "../misc/logger.ts";
+import { GhLogger, Logger, SimpleLogger } from "../misc/logger.ts";
 import { DateType } from "../misc/argument/index.ts";
-import Radios from "../radios.ts";
+import Radios, { Radio } from "../radios.ts";
 import ThrottledTaskRunner from "../misc/throttled_task_runner.ts";
 import { parsePlayedSongs } from "../misc/parse_played_songs.ts";
 
@@ -14,7 +14,7 @@ const getDate = command({
         date: positional({
             type: DateType,
             displayName: "date",
-            description: "for what date to get songs"
+            description: "for what date to get songs, if today is chosen it might give only partial results as songs still have to be played"
         }),
         fetchDelay: option({
             type: optional(number),
@@ -48,68 +48,26 @@ const getDate = command({
         const ghSummaryRows: string[][] = [];
 
         for (const radio of Radios) {
-            let task: Promise<void>;
+            const [func, ...rest] = fetchRadioStationFunc(radio, logger, date);
 
-            if (!radio.canBeFetched) {
-                task = runner.addTask(() => {
-                    handledRadioStations ++;
+            const task: Promise<void> = runner.addTask(async () => {
+                handledRadioStations ++;
 
-                    logger.notice(`Skipped ${radio.name}`, `skipping over ${radio.name}, as fetching it has been disabled`);
+                logger.group(`handling ${radio.name}...`);
 
-                    ghSummaryRows.push([`${handledRadioStations}.`, "ℹ️", radio.name, "-", "fetching for this station is disabled"]);
+                const [success, row] = await func();
 
-                    return Promise.resolve();
-                }, 0);
+                if (!success) {
+                    failedToHandleRadioStations ++;
+                }
 
-            } else {
-                const body = `rid=${radio.rid}&rs_id=${radio.rs_id ?? 0}&date=${date}&hash=${radio.hash ?? ''}`;
+                ghSummaryRows.push([`${handledRadioStations}.`, ...row]);
 
-                task = runner.addTask(() => fetch(`${radio.domain}/get-song`, {
-                    method: "POST",
-                    credentials: "include",
-                    headers: {
-                        "content-length": body.length.toString(),
-                        "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
-
-                        accept: "application/json, text/javascript, */*; q=0.01",
-
-                        "user-agent": "githubPipelineRunner",
-                        origin: "https://github.com/ketrab2004/radio-music-collector",
-                        referer: radio.domain,
-                        "x-requested-with": "XMLHttpRequest"
-                    },
-                    body
-                }))
-                    .then(response => response.text())
-                    .then(body => {
-                        handledRadioStations ++;
-
-                        logger.group(`parsing ${radio.name} response`);
-
-                        const result = parsePlayedSongs(body);
-
-                        if (typeof result == "string") {
-                            const msg = `for ${radio.name} ${result}`;
-                            logger.warn(`Request for ${radio.name} failed`, msg);
-
-                            failedToHandleRadioStations ++;
-
-                            ghSummaryRows.push([`${handledRadioStations}.`, "❌", radio.name, "-", msg]);
-                            return;
-                        }
-
-                        const path = `./data/${radio.name}/${format(date, "yyyy/MM/dd")}`;
-
-                        Deno.mkdirSync(path, { recursive: true });
-                        Deno.writeTextFileSync(`${path}/raw.json`, body, { create: true });
-
-                        ghSummaryRows.push([`${handledRadioStations}.`, "✅", radio.name, result.length.toString(), ""]);
-                    });
-            }
-
-            task.finally(() => {
                 logger.groupEnd();
 
+            }, ...rest);
+
+            task.finally(() => {
                 if (handledRadioStations < Radios.length)
                     return;
 
@@ -140,6 +98,54 @@ const getDate = command({
         }
     }
 });
+
+
+function fetchRadioStationFunc(radio: Radio, logger: Logger, date: string): [() => Promise<[boolean, string[]]>, number?] {
+    if (!radio.canBeFetched) {
+        return [() => {
+            logger.notice(`Skipped ${radio.name}`, `skipping over ${radio.name}, as fetching it has been disabled`);
+
+            return Promise.resolve([true, ["ℹ️", radio.name, "-", "fetching for this station is disabled"]]);
+        }, 0];
+    }
+
+    return [async () => {
+        const path = `./data/${radio.name}/${format(date, "yyyy/MM/dd")}`;
+
+        const sendBody = `rid=${radio.rid}&rs_id=${radio.rs_id ?? 0}&date=${date}&hash=${radio.hash ?? ''}`;
+
+        const response = await fetch(`${radio.domain}/get-song`, {
+            method: "POST",
+            credentials: "include",
+            headers: {
+                "content-length": sendBody.length.toString(),
+                "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+
+                accept: "application/json, text/javascript, */*; q=0.01",
+
+                "user-agent": "githubPipelineRunner",
+                origin: "https://github.com/ketrab2004/radio-music-collector",
+                referer: radio.domain,
+                "x-requested-with": "XMLHttpRequest"
+            },
+            body: sendBody
+        });
+        const body = await response.text();
+        const result = parsePlayedSongs(body);
+
+        if (typeof result == "string") {
+            const msg = `for ${radio.name} ${result}`;
+            logger.warn(`Request for ${radio.name} failed`, msg);
+
+            return [false, ["❌", radio.name, "-", msg]];
+        }
+
+        Deno.mkdirSync(path, { recursive: true });
+        Deno.writeTextFileSync(`${path}/raw.json`, body, { create: true });
+
+        return [true, ["✅", radio.name, result.length.toString(), ""]];
+    }];
+}
 
 
 export default getDate;

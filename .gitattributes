@@ -1,2 +1,4 @@
 # windows...
 * text=auto eol=crlf
+
+data/**/*.json -delta
