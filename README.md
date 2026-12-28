@@ -7,4 +7,4 @@ so I can turn that into playlists to listen to or something.
 
 ## Usage
 
-`deno run --allow-env --allow-net --allow-write main.ts <command> --help`
+`deno run --allow-env --allow-net --allow-read --allow-write main.ts <command> --help`

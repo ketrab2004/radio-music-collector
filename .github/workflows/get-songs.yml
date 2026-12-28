@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     # for debugging/testing
   schedule:
-    - cron: 21 1 * * * # every day at 3:21 CET
+    - cron: 21 1 * * 6 # every saturday at 3:21 CET
 
 jobs:
   get:
@@ -17,12 +17,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # - name: Checkout previous data
-      #   uses: actions/checkout@v4
-      #   with:
-      #     ref: data
-      #     path: data
-
       - name: cache deno installation and deno.land dependencies
         uses: actions/cache@v4
         with:
@@ -30,7 +24,7 @@ jobs:
           restore-keys: deno-
           path: ${{ env.DENO_DIR }}
 
-      - uses: denoland/setup-deno@v1.1.4
+      - uses: denoland/setup-deno@v2
         with:
           deno-version: ~1.40
 
@@ -41,17 +35,17 @@ jobs:
         run: deno task info
 
       - name: Get songs
-        run: deno task run get "yesterday at 12 UTC" --gh-action
+        run: deno task run get "yesterday at 12 UTC" --gh-action --multiple --multiple-max 21
 
       - name: Get current date
         continue-on-error: true
         id: date
-        run: echo "date=$(date +'%Y-%m-%d %H:%M:%S')" >> $GITHUB_OUTPUT
+        run: echo "date=$(date +'%Y-%m-%d W%V %H:%M:%S')" >> $GITHUB_OUTPUT
 
       - name: Store gotten songs
         uses: stefanzweifel/git-auto-commit-action@v5
         continue-on-error: true
         with:
-          commit_message: "chore: got yesterday's songs on ${{ steps.date.outputs.date }}"
+          commit_message: "chore: got previous songs on ${{ steps.date.outputs.date }}"
           # branch: data
           file_pattern: data/**/*
